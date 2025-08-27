@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>TLoU Mini — Projeto Start</title>
+<style>
+  html,body{height:100%;margin:0;background:#0b0b0b;color:#ddd;font-family:Inter,Segoe UI,Roboto,Arial}
+  #gameCanvas{display:block;margin:0 auto;background:linear-gradient(#111,#001);border:6px solid #222;box-shadow:0 10px 40px rgba(0,0,0,.6);}
+  .ui{width:900px;margin:12px auto;color:#f3f3f3;display:flex;justify-content:space-between;align-items:center;font-size:14px}
+  button{background:#2b2b2b;color:#fff;border:0;padding:8px 12px;border-radius:8px;cursor:pointer}
+  .hint{opacity:.8;font-size:13px}
+</style>
+</head>
+<body>
+<div class="ui">
+  <div><strong>TLoU Mini</strong> — versão minimal (use WASD para mover, mouse para mirar, clique para atirar)</div>
+  <div><span class="hint">Objetivo: sobreviva 60s ou chegue à saída</span></div>
+</div>
+<canvas id="gameCanvas" width="900" height="540"></canvas>
+<div class="ui">
+  <div>Vida: <span id="hp">100</span></div>
+  <div>Inimigos: <span id="enemies">0</span></div>
+  <div>Tempo: <span id="timer">0</span>s</div>
+  <div><button id="restart">Reiniciar</button></div>
+</div>
+
+<script>
+// --- TLOU MINI (SIMPLES) ---
+// Top-down minimal survival: player moves with WASD, aims with mouse, shoots with click.
+// Enemies spawn and chase player. If HP <=0 => Game Over. Survive 60s or reach exit to win.
+
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+
+let keys = {}, mouse = {x: W/2, y: H/2, down:false};
+let player = {x:100,y:100,r:14,hp:100,speed:140};
+let bullets = [];
+let enemies = [];
+let exit = {x: W-80, y: H-80, r:22};
+let lastTime = performance.now();
+let spawnTimer = 0;
+let gameTimer = 0;
+let gameOver = false;
+let win = false;
+
+document.addEventListener('keydown', e=>keys[e.key.toLowerCase()]=true);
+document.addEventListener('keyup', e=>keys[e.key.toLowerCase()]=false);
+canvas.addEventListener('mousemove', e=>{
+  const rect = canvas.getBoundingClientRect();
+  mouse.x = e.clientX - rect.left;
+  mouse.y = e.clientY - rect.top;
+});
+canvas.addEventListener('mousedown', e=>mouse.down=true);
+canvas.addEventListener('mouseup', e=>mouse.down=false);
+document.getElementById('restart').addEventListener('click', init);
+
+function dist(a,b){ return Math.hypot(a.x-b.x,a.y-b.y); }
+
+function spawnEnemy(){
+  // spawn at a random edge
+  const edge = Math.floor(Math.random()*4);
+  let x,y;
+  if(edge===0){ x = -20; y = Math.random()*H; }
+  if(edge===1){ x = W+20; y = Math.random()*H; }
+  if(edge===2){ x = Math.random()*W; y = -20; }
+  if(edge===3){ x = Math.random()*W; y = H+20; }
+  enemies.push({x,y,r:16,hp:30,speed:40 + Math.random()*20});
+}
+
+function update(dt){
+  if(gameOver || win) return;
+  gameTimer += dt;
+  spawnTimer += dt;
+  if(spawnTimer > 1.2){ spawnTimer=0; spawnEnemy(); }
+  // movement
+  let vx=0, vy=0;
+  if(keys['w']||keys['arrowup']) vy -= 1;
+  if(keys['s']||keys['arrowdown']) vy += 1;
+  if(keys['a']||keys['arrowleft']) vx -= 1;
+  if(keys['d']||keys['arrowright']) vx += 1;
+  if(vx!==0||vy!==0){
+    const len = Math.hypot(vx,vy); vx/=len; vy/=len;
+    player.x += vx * player.speed * dt;
+    player.y += vy * player.speed * dt;
+    // clamp
+    player.x = Math.max(10, Math.min(W-10, player.x));
+    player.y = Math.max(10, Math.min(H-10, player.y));
+  }
+  // shooting (limit fire rate)
+  if(mouse.down && bullets.length < 6 && (performance.now()%100)>30 ){
+    const ang = Math.atan2(mouse.y-player.y, mouse.x-player.x);
+    bullets.push({x:player.x+Math.cos(ang)*20, y:player.y+Math.sin(ang)*20, vx:Math.cos(ang)*420, vy:Math.sin(ang)*420, lifetime:2});
+    // small recoil / inaccuracy
+    mouse.down = false; // single shot per click; comment this line for auto-fire
+  }
+  // update bullets
+  for(let i=bullets.length-1;i>=0;i--){
+    const b = bullets[i];
+    b.x += b.vx*dt; b.y += b.vy*dt; b.lifetime -= dt;
+    if(b.lifetime<=0 || b.x< -50 || b.x>W+50 || b.y<-50 || b.y>H+50) bullets.splice(i,1);
+    else {
+      // check collisions with enemies
+      for(let j=enemies.length-1;j>=0;j--){
+        const e = enemies[j];
+        const d = Math.hypot(b.x-e.x,b.y-e.y);
+        if(d < e.r+3){
+          e.hp -= 18;
+          bullets.splice(i,1);
+          if(e.hp <= 0) enemies.splice(j,1);
+          break;
+        }
+      }
+    }
+  }
+  // enemies chase
+  for(let i=enemies.length-1;i>=0;i--){
+    const e = enemies[i];
+    const dx = player.x - e.x, dy = player.y - e.y;
+    const d = Math.hypot(dx,dy);
+    if(d>1){ e.x += (dx/d) * e.speed * dt; e.y += (dy/d) * e.speed * dt; }
+    // collision with player
+    if(Math.hypot(e.x-player.x,e.y-player.y) < e.r+player.r){
+      player.hp -= 12 * dt; // continuous damage
+    }
+  }
+  // check exit collision
+  if(Math.hypot(player.x-exit.x, player.y-exit.y) < exit.r + player.r){
+    win = true;
+  }
+  // update HUD
+  document.getElementById('hp').innerText = Math.max(0, Math.round(player.hp));
+  document.getElementById('enemies').innerText = enemies.length;
+  document.getElementById('timer').innerText = Math.floor(gameTimer);
+  if(player.hp <= 0) { gameOver = true; player.hp = 0; }
+  if(gameTimer >= 60) { win = true; } // survive 60s = win
+}
+
+function draw(){
+  // background
+  ctx.clearRect(0,0,W,H);
+  // subtle floor grid
+  ctx.save();
+  ctx.globalAlpha = 0.06;
+  ctx.strokeStyle = '#fff';
+  for(let gx=0;gx<W;gx+=40){ ctx.beginPath(); ctx.moveTo(gx,0); ctx.lineTo(gx,H); ctx.stroke(); }
+  for(let gy=0;gy<H;gy+=40){ ctx.beginPath(); ctx.moveTo(0,gy); ctx.lineTo(W,gy); ctx.stroke(); }
+  ctx.restore();
+  // exit (glowing)
+  ctx.save();
+  const g = ctx.createRadialGradient(exit.x,exit.y,4, exit.x,exit.y,80);
+  g.addColorStop(0,'rgba(100,255,140,0.9)'); g.addColorStop(1,'rgba(20,40,10,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(exit.x, exit.y, exit.r+18,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle = '#7aff95'; ctx.beginPath(); ctx.arc(exit.x, exit.y, exit.r,0,Math.PI*2); ctx.fill();
+  ctx.restore();
+  // player (circle) with direction
+  const ang = Math.atan2(mouse.y-player.y, mouse.x-player.x);
+  ctx.save();
+  ctx.translate(player.x, player.y);
+  ctx.rotate(ang);
+  // shadow
+  ctx.beginPath(); ctx.ellipse(0,12,18,6,0,0,Math.PI*2); ctx.fillStyle='rgba(0,0,0,0.35)'; ctx.fill();
+  // body
+  ctx.fillStyle = '#caa87a'; ctx.beginPath(); ctx.arc(0,0,player.r,0,Math.PI*2); ctx.fill();
+  // "weapon" direction indicator
+  ctx.fillStyle = '#222'; ctx.fillRect(6,-4,18,8);
+  ctx.restore();
+  // bullets
+  ctx.fillStyle = '#ffdca3';
+  bullets.forEach(b=>{ ctx.beginPath(); ctx.arc(b.x,b.y,4,0,Math.PI*2); ctx.fill(); });
+  // enemies
+  enemies.forEach(e=>{
+    ctx.save();
+    ctx.beginPath(); ctx.arc(e.x,e.y,e.r,0,Math.PI*2);
+    // enemy color depends on hp
+    const t = Math.max(0, Math.min(1, e.hp/30));
+    ctx.fillStyle = `rgba(${200*(1-t)}, ${80+80*t}, ${40}, 1)`;
+    ctx.fill();
+    // simple eye
+    ctx.fillStyle='#000'; ctx.beginPath(); ctx.arc(e.x+4, e.y-2, 3,0,Math.PI*2); ctx.fill();
+    ctx.restore();
+  });
+  // HUD crosshair
+  ctx.save();
+  ctx.globalAlpha = 0.8;
+  ctx.beginPath(); ctx.arc(mouse.x,mouse.y,8,0,Math.PI*2); ctx.strokeStyle = '#fff'; ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(mouse.x-14,mouse.y); ctx.lineTo(mouse.x+14,mouse.y); ctx.moveTo(mouse.x,mouse.y-14); ctx.lineTo(mouse.x,mouse.y+14);
+  ctx.strokeStyle = 'rgba(255,255,255,0.15)'; ctx.stroke();
+  ctx.restore();
+  // game over / win overlay
+  if(gameOver || win){
+    ctx.save();
+    ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(0,0,W,H);
+    ctx.fillStyle = '#fff'; ctx.textAlign='center';
+    ctx.font = '36px serif';
+    ctx.fillText(gameOver ? 'GAME OVER' : 'YOU SURVIVED!', W/2, H/2 - 12);
+    ctx.font = '18px serif';
+    ctx.fillText(gameOver ? 'Você morreu — tenta de novo.' : 'Parabéns! Entregue isso como "mecânica de sobrevivência".', W/2, H/2 + 24);
+    ctx.restore();
+  }
+}
+
+function loop(ts){
+  const dt = Math.min(0.05, (ts - lastTime)/1000);
+  lastTime = ts;
+  update(dt);
+  draw();
+  requestAnimationFrame(loop);
+}
+
+function init(){
+  // reset state
+  bullets = []; enemies = []; player.x=80; player.y=80; player.hp=100;
+  spawnTimer=0; gameTimer=0; gameOver=false; win=false;
+  // initial enemies
+  for(let i=0;i<3;i++) spawnEnemy();
+  document.getElementById('hp').innerText = player.hp;
+  document.getElementById('enemies').innerText = enemies.length;
+}
+
+init();
+requestAnimationFrame(loop);
+</script>
+</body>
+</html>
